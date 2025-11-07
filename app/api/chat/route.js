@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import Groq from "groq-sdk";
 import { pipeline } from "@xenova/transformers";
 import { searchTopK } from "@/lib/vectorStore";
+import { CLOUD_DEPLOYMENT } from "@/config";
 
 export const runtime = "nodejs";
 
@@ -23,12 +24,19 @@ export async function POST(req) {
       return NextResponse.json({ error: "No question" }, { status: 400 });
     }
 
-    const qEmb = await (await getEmbedder())(question, { pooling: "mean", normalize: true });
-    const hits = await searchTopK(Array.from(qEmb.data), 4);
+    let context = "";
 
-    const context = hits.map(h => h.text).join("\n\n");
+    // Local RAG only — Cloud mode = no memory lookup
+    if (!CLOUD_DEPLOYMENT) {
+      const qEmb = await (await getEmbedder())(question, { pooling: "mean", normalize: true });
+      const hits = await searchTopK(Array.from(qEmb.data), 4);
+      context = hits.map(h => h.text).join("\n\n");
+    }
 
-    const systemPrompt = `You are a RAG assistant. Answer only using context. If not found, say "I don't know".`;
+    const systemPrompt = `You are a helpful AI assistant. 
+If context is empty say 'I do not have stored knowledge for this in cloud mode'.
+Use only context if available.`;
+
     const userPrompt = `Context:\n${context}\n\nQuestion: ${question}`;
 
     const reply = await groq.chat.completions.create({
@@ -42,7 +50,6 @@ export async function POST(req) {
 
     return NextResponse.json({
       answer: reply.choices[0].message.content,
-      sources: hits,
     });
   } catch (err) {
     console.error(err);

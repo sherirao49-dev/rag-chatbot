@@ -1,26 +1,27 @@
 import { NextResponse } from "next/server";
-import { v4 as uuidv4 } from "uuid";
+import { CLOUD_DEPLOYMENT } from "@/config";
 import { pipeline } from "@xenova/transformers";
 import { addDoc } from "@/lib/vectorStore";
+import { v4 as uuidv4 } from "uuid";
 
 export const runtime = "nodejs";
 
 let embedder;
-
 async function getEmbedder() {
-  if (!embedder) {
-    embedder = await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2");
-  }
+  if (!embedder) embedder = await pipeline("feature-extraction", "Xenova/all-MiniLM-L6-v2");
   return embedder;
 }
 
 export async function POST(req) {
+  if (CLOUD_DEPLOYMENT) {
+    return NextResponse.json({
+      success: false,
+      message: "RAG memory disabled in cloud mode",
+    });
+  }
+
   try {
     const { text } = await req.json();
-    if (!text?.trim()) {
-      return NextResponse.json({ error: "No text provided" }, { status: 400 });
-    }
-
     const emb = await (await getEmbedder())(text, { pooling: "mean", normalize: true });
 
     await addDoc({
@@ -29,9 +30,9 @@ export async function POST(req) {
       embedding: emb.data,
     });
 
-    return NextResponse.json({ success: true });
-  } catch (e) {
-    console.error(e);
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    return NextResponse.json({ success: true, stored: text.slice(0,100)+"..." });
+  } catch (err) {
+    console.error("Embed error:", err);
+    return NextResponse.json({ error: err.message }, { status: 500 });
   }
 }
